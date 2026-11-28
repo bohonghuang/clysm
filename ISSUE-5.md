@@ -1,43 +1,37 @@
-# Array `TYPEP` and `COERCE` repeat `SUBTYPEP` checks to upgrade element types
+# Repeated array element-type upgrading slows `TYPEP`, `SUBTYPEP`, and `COERCE`
 
 ```lisp
 (defstruct abc)
+(defun fixed-typep (x) (typep x '(simple-array abc (*))))
+(defun runtime-typep (x ty) (typep x ty))
+(defun runtime-subtypep (ty) (subtypep ty 'simple-vector))
+(defun fixed-coerce (x) (coerce x '(simple-array abc (*))))
+(defun runtime-coerce (x ty) (coerce x ty))
+
+(let ((ty (list 'simple-array 'abc (list '*)))
+      (x #(:not-an-abc))
+      (v (make-array 4 :adjustable t :initial-contents '(:not-an-abc 42 nil #\a))))
+  (loop for probe in (list (lambda () (fixed-typep x))
+                          (lambda () (runtime-typep x ty))
+                          (lambda () (runtime-subtypep ty))
+                          (lambda () (fixed-coerce v))
+                          (lambda () (runtime-coerce v ty)))
+        for name in '(:fixed-typep :runtime-typep :runtime-subtypep
+                      :fixed-coerce :runtime-coerce)
+        do (format t "~&~A: ~S~%" name (multiple-value-list (funcall probe)))
+           (time (loop repeat 10000 count (funcall probe)))))
 ```
 
-On Clysm, run these forms in the REPL to trace runtime type upgrading:
+Approximate elapsed time for 10,000 calls per case, with the functions compiled:
 
-```lisp
-(trace subtypep)
-(let ((type (list 'simple-array 'abc (list '*))))
-  (print (funcall (symbol-function 'typep) #(:not-an-abc) type))
-  (print (multiple-value-list
-          (funcall (symbol-function 'subtypep) type 'simple-vector))))
-(untrace subtypep)
-```
+| Operation | Clysm | SBCL 2.6.10 | ECL 26.5.5 |
+|---|---:|---:|---:|
+| Constant `TYPEP` | 4.910 s | ~1 ms | 2.38 ms |
+| Runtime `TYPEP` | 4.864 s | Below timer resolution | 3.79 ms |
+| Runtime `SUBTYPEP` | 5.169 s | ~2 ms | 2.89 ms |
+| Constant `COERCE` | 4.93 s | ~2 ms | ~4 ms |
+| Runtime `COERCE` | 4.93 s | ~5 ms | ~9 ms |
 
-`TYPEP` returns `T` and `SUBTYPEP` returns `T, T`. Each call triggers 17 comparisons of `ABC` against candidate element types, starting with `NIL`, `CHARACTER`, and `BIT`. These are comparisons of type specifiers, not of array contents.
+All three implementations upgrade `ABC` to `T`. [CLHS Array Upgrading](https://www.lispworks.com/documentation/HyperSpec/Body/15_aba.htm) and [`COERCE`](https://www.lispworks.com/documentation/HyperSpec/Body/f_coerce.htm) use that upgraded type. `TYPEP` accepts the simple vector even though it contains no `ABC` objects, `SUBTYPEP` compares type specifiers rather than objects, and `COERCE` preserves the input elements.
 
-The same upgrade work shows up in `COERCE`:
-
-```lisp
-(defun fixed (x) (coerce x '(simple-array abc (*))))
-(defun dynamic (x type) (coerce x type))
-(let ((x (make-array 4 :adjustable t :initial-contents '(:not-an-abc 42 nil #\a)))
-      (type (list 'simple-array 'abc (list '*))))
-  (time (dotimes (i 10000) (fixed x)))
-  (time (dotimes (i 10000) (dynamic x type))))
-```
-
-Approximate elapsed time for 10,000 conversions with the functions compiled:
-
-| Implementation | Constant target | Runtime target |
-|---|---:|---:|
-| Clysm | 4.93 s | 4.93 s |
-| SBCL 2.6.10 | 2 ms | 5 ms |
-| ECL 26.5.5 | 4 ms | 9 ms |
-
-All three upgrade `ABC` to `T` and return `#(:NOT-AN-ABC 42 NIL #\a)` from either conversion. [CLHS Array Upgrading](https://www.lispworks.com/documentation/HyperSpec/Body/15_aba.htm) and [`COERCE`](https://www.lispworks.com/documentation/HyperSpec/Body/f_coerce.htm) use the upgraded element type. Neither `TYPEP` nor `SUBTYPEP` needs to inspect individual array elements: `TYPEP` checks the array's type, and `SUBTYPEP` compares type specifiers.
-
-SBCL and ECL also return `T` for the `TYPEP` example with either a constant or a runtime-supplied type specifier; the array contents do not enter into the test.
-
-Clysm does not scan elements here. Its generic `COERCE` path repeatedly invokes `SUBTYPEP` to compare the element **type specifier** against candidate storage types, even for the same target. Avoid repeating that upgrade; a known rank-one simple array upgraded to element type `T` can use the `SIMPLE-VECTOR` path.
+The shared cost in Clysm is repeatedly deriving the same storage type, not scanning array elements. Tracing `SUBTYPEP` shows that the runtime `TYPEP` and `SUBTYPEP` probes each compare `ABC` against 17 candidate element types before reaching `T`. Generic `COERCE` hits the same upgrade path.
