@@ -811,6 +811,9 @@ two images (but the image's id and the marks of time):
   of octets, strings and lists 42 -> 10 ns (SBCL 4), the loop under the
   free declaration 241 -> 11 ms for 6 MB (SBCL 6; 5 with the declaration at
   the binding).
+  A fixed rank-one dimension such as `(4)` also uses this storage test,
+  followed by a storage-length comparison. Header arrays still use the
+  general check.
 * **`write-sequence` of octets to a file put them one by one**
   (`%fs-put-octet`, 76 ms for the module): they are copied at once
   (`%fs-put-octets` with a start and an end, `array.copy`).
@@ -8611,6 +8614,11 @@ but may be `t` where `subtypep` would tell a narrower one.
 `tests/lib/nodispatch.lisp` makes such arrays and sequences without
 `subtypep`, `tests/cases/element-types.lisp` with it. The module of one
 export: 1,085,879 -> 1,026,823 bytes (`gzip -9` 331,662 -> 316,060).
+
+For an element type of the form `(array ...)` or `(simple-array ...)`,
+`%normalize-element-type` returns `t` directly. The elements are array
+objects, so their own storage type and dimensions do not affect the
+storage of the enclosing array.
 
 **The small printer searches its strings itself.** `position`,
 `position-if`, `position-if-not` and `find` of the small printer (the

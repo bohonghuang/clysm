@@ -425,6 +425,8 @@
          (%int-element-type (cadr et) (caddr et)))
         ((and (consp et) (eq (car et) 'mod) (integerp (cadr et)) (> (cadr et) 0) (null (cddr et)))
          (%int-element-type 0 (- (cadr et) 1)))
+        ;; An array object fits only in general storage, regardless of its own storage.
+        ((and (consp et) (case (car et) ((array simple-array) t))) t)
         (t (%upgrade-element-type et))))
 
 ;;; SUBTYPEP when the program has it: a shaken program that does not refer to
@@ -464,6 +466,15 @@
           (t t))))
 
 (defun %upgrade-element-type (et)
+  ;; Object classes cannot use numeric, character or bit storage. Resolve
+  ;; aliases first, but keep the general subtype path for compound types.
+  (multiple-value-bind (exp found) (%expand-deftype et)
+    (when found (return-from %upgrade-element-type (%normalize-element-type exp))))
+  (let ((class (if (%class-p et) et (and (symbolp et) (find-class et nil)))))
+    (when (and class
+               (or (%subclassp class (find-class 'standard-object))
+                   (%subclassp class (find-class 'structure-object))))
+      (return-from %upgrade-element-type t)))
   (let ((f (%weak-subtypep)))
     (if f
         (%upgrade-element-type-1 et f)
