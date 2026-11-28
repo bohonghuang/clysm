@@ -310,8 +310,7 @@
 (defun %array-type-match (x et dims simple)
   (and (arrayp x)
        (or (not simple) (%simple-array-type-p x))
-       (or (eq et '*) (equal (array-element-type x) (%normalize-element-type et))
-           (and (eq (%normalize-element-type et) t) (eq (array-element-type x) t)))
+       (or (eq et '*) (equal (array-element-type x) (%normalize-element-type et)))
        (cond ((eq dims '*) t)
              ((integerp dims) (= (array-rank x) dims))
              (t (and (= (array-rank x) (length dims))
@@ -595,16 +594,19 @@ expansions on the way: a type defined in terms of itself, such as
                   (if (null (cddr args))
                       (let* ((et (if args (car args) '*)) (dims (if (cdr args) (cadr args) '*))
                              (general `(%array-type-match ,x ',et ',dims ,(eq head 'simple-array)))
-                             (code (and (eq head 'simple-array) (equal dims '(*)) (%typep-storage-code et))))
-                        ;; a simple vector of a kind of storage, (SIMPLE-ARRAY
-                        ;; (UNSIGNED-BYTE 8) (*)): the kind of the object,
-                        ;; one test (the general test finds the element
-                        ;; type of the object and compares it with the
-                        ;; type's, 90 ns; an array with a header is left to it)
+                             (size (and (consp dims) (null (cdr dims)) (car dims)))
+                             (code (and (eq head 'simple-array) (or (eq size '*) (integerp size))
+                                        (%typep-storage-code et))))
+                        ;; Bare storage is a simple rank-one array. Headers still
+                        ;; need the general test for simplicity and dimensions.
                         (if code
-                            `(if (%mdarray-p ,x)
-                                 ,general
-                                 ,(if (eql code 4) `(%bytes-p ,x) `(eql (%storage-kind ,x) ,code)))
+                            (let* ((bytes (eql code 4))
+                                   (kind (if bytes `(%bytes-p ,x) `(eql (%storage-kind ,x) ,code))))
+                              `(if (%mdarray-p ,x)
+                                   ,general
+                                   ,(if (eq size '*) kind
+                                        `(and ,kind
+                                              (eql (,(if bytes '%bytes-length '%storage-length) ,x) ,size)))))
                             general))
                       default))
                  ((complex function values base-string simple-base-string) default)
